@@ -22,6 +22,7 @@ module xspi_monitor import xspi_tb_pkg::*; #(
     input  wire [7:0]  t_io_oe,
     input  wire        crc_on,      // expected target CFG at CS# fall
     input  wire [1:0]  line_sel,
+    input  wire        reg_wr_lat0, // generic target: register writes without latency
     input  wire        inj_armed,
     output txn_t       txn,
     output int         txn_count,
@@ -114,7 +115,7 @@ module xspi_monitor import xspi_tb_pkg::*; #(
             end
         end
         txn.lat2x = e_ds[ca_e - 1];
-        d0     = ca_e + 2 * LAT * (txn.lat2x ? 2 : 1);
+        d0     = ca_e + ((!txn.rd && txn.sp && reg_wr_lat0) ? 0 : 2 * LAT * (txn.lat2x ? 2 : 1));
         line_w = 8 << m_line;
         if (!txn.rd) begin
             for (k = ca_e; k < ne && e_coe[k] != 8'hFF; k++) ;

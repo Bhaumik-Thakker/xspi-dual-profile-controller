@@ -49,6 +49,7 @@ module xspi_tb;
     logic [1:0]              cfg_addr = '0;
     logic [31:0]             cfg_wdata = '0, cfg_rdata;
     logic                    lat_2x = 0;
+    logic                    reg_wr_lat0 = 0;   // generic target: register writes without latency
     int                      dev = DEV_GEN;
 
     // ------------------------------------------------------------------ board
@@ -102,7 +103,7 @@ module xspi_tb;
 
     xspi_target #(.LAT_CYCLES(LAT), .AW(AW), .WRAP_WORDS(8)) u_gen (
         .rst_n, .cs_n(t_cs_n || dev != DEV_GEN), .ck, .io_i(t_io_i), .io_o(g_io_o), .io_oe(g_io_oe),
-        .ds_i(ds), .ds_o(g_ds_o), .ds_oe(g_ds_oe), .lat_2x, .int_n);
+        .ds_i(ds), .ds_o(g_ds_o), .ds_oe(g_ds_oe), .lat_2x, .reg_wr_lat0, .int_n);
 
 `ifdef XSPI_NAND
     xspi_nand_model u_nand (
@@ -129,7 +130,7 @@ module xspi_tb;
 
     xspi_monitor #(.LAT(LAT)) u_mon (
         .rst_n, .cs_n(cs_n || dev != DEV_GEN), .ck, .io, .ds, .ds_dly, .c_io_oe, .t_io_oe,
-        .crc_on(m_cfg[0] && m_cfg[4]), .line_sel(m_cfg[2:1]), .inj_armed(inj_left > 0 || abort_edge >= 0),
+        .crc_on(m_cfg[0] && m_cfg[4]), .line_sel(m_cfg[2:1]), .reg_wr_lat0, .inj_armed(inj_left > 0 || abort_edge >= 0),
         .txn, .txn_count, .errors(mon_errors));
 
     xspi_coverage #(.MAX_WORDS(MAX_WORDS)) u_cov (
@@ -150,16 +151,53 @@ module xspi_tb;
     endtask
 
     always @(negedge cs_n) begin edge_cnt = 0; cs_falls++; end
+
+    // CS# timing on the pins against the CSTIME setting (tCSS exact; tCSH and tCSHI minimums).
+    // The *_BASE values are what the controller gives with CSTIME = 0.
+    localparam realtime CSS_BASE = TCLK/2, CSH_BASE = TCLK/2, CSHI_BASE = 2*TCLK;
+    realtime t_cs_fall = 0, t_cs_rise = -1, t_last_ck = 0;
+    bit      first_ck = 0, cs_skip = 1;
+    realtime min_css = 1e9, min_csh = 1e9, min_cshi = 1e9;   // reported at the end
+    always @(negedge rst_n) cs_skip = 1;
+    always @(negedge cs_n) begin
+        realtime hi = $realtime - t_cs_rise;
+        if (!cs_skip && rst_n) begin
+            if (c_set[3] == '0 && hi < min_cshi) min_cshi = hi;
+            if (hi < CSHI_BASE + c_set[3][11:8] * TCLK - 0.01)
+                fail($sformatf("CS# HIGH for %0.1f ns, CSHI = %0d", hi, c_set[3][11:8]));
+            if (c_set[3][11:8] != 0) stim(CS_TIMING);
+        end
+        cs_skip   = !rst_n;
+        t_cs_fall = $realtime;
+        first_ck  = 1;
+    end
+    always @(posedge ck) if (!cs_n && first_ck) begin
+        realtime css = $realtime - t_cs_fall;
+        first_ck = 0;
+        if (c_set[3] == '0 && css < min_css) min_css = css;
+        if (!cs_skip && (css > CSS_BASE + c_set[3][3:0] * TCLK + 0.01 || css < CSS_BASE + c_set[3][3:0] * TCLK - 0.01))
+            fail($sformatf("CS# LOW to first CK %0.1f ns, CSS = %0d", css, c_set[3][3:0]));
+    end
+    always @(ck) if (!cs_n) t_last_ck = $realtime;
+    always @(posedge cs_n) begin
+        realtime csh = $realtime - t_last_ck;
+        if (!first_ck && !cs_skip && rst_n) begin
+            if (c_set[3] == '0 && csh < min_csh) min_csh = csh;
+            if (csh < CSH_BASE + c_set[3][7:4] * TCLK - 0.01)
+                fail($sformatf("last CK to CS# HIGH %0.1f ns, CSH = %0d", csh, c_set[3][7:4]));
+        end
+        t_cs_rise = $realtime;
+    end
     always @(ck) if (!cs_n) edge_cnt++;
     always @(posedge cs_n) if (inj_hit) begin inj_left--; inj_hit = 0; end
                            else if (inj_skip > 0) inj_skip--;
     always @(posedge inj) inj_hit = 1;
 
     // ------------------------------------------------------------------ controller access
-    logic [31:0] c_set [3];                     // settings as last written
+    logic [31:0] c_set [4];                     // settings as last written
     realtime     t_done = 0;                    // time of the last done pulse
     task automatic ctrl_reset_values();
-        c_set = '{32'h0, timing_word(6, 8, 1000), 32'h0};
+        c_set = '{32'h0, timing_word(6, 8, 1000), 32'h0, 32'h0};
     endtask
 
     task automatic set_ctrl(input int a, input logic [31:0] v);
@@ -192,6 +230,7 @@ module xspi_tb;
             stim(m[3] ? CA_HYPERBUS : CA_JEDEC);
             if (m[3] && addr[31:27] != 0) stim(CA_HIGH_BITS);
             if (write && m[9]) stim(WR_LAT0);
+            if (write && regsp && !m[9] && m[10]) stim(REG_WR_LAT0);
         end
         {req_write, req_reg, req_wrap, req_op, req_naddr, req_dummy} = {write, regsp, wrap, op, 3'(naddr), 5'(dummy)};
         {req_addr, req_len, req_wdata, req_wmask, req_poll, req_poll_mask} = {addr, 8'(len), wd, wm, poll, pmask};
@@ -203,6 +242,12 @@ module xspi_tb;
         t_req = -1.0;
         t_done = $realtime;
         @(negedge clk);
+    endtask
+
+    // Now and then pick new CS# timing (CSTIME): mostly 0, else random setup/hold/high times.
+    task automatic rand_cstime();
+        if ($urandom_range(0, 15) == 0)
+            set_ctrl(3, $urandom_range(0, 2) == 0 ? 32'h0 : cstime_word($urandom_range(0, 15), $urandom_range(0, 15), $urandom_range(0, 15)));
     endtask
 
     task automatic hw_reset();
@@ -248,14 +293,18 @@ module xspi_tb;
 
     // Settings registers read back as written; reserved bits read 0; writes while busy are ignored.
     task automatic settings_test();
-        logic [31:0] e [4] = '{32'h0000_03FF, 32'hFFFF_FF1F, 32'hFFFF_FFFF, 32'h0};
+        logic [31:0] e [4] = '{32'h0000_07FF, 32'hFFFF_FF1F, 32'hFFFF_FFFF, 32'h0000_0FFF};
         for (int a = 0; a < 4; a++) begin
             @(negedge clk); cfg_we = 1; cfg_addr = 2'(a); cfg_wdata = '1;
             @(negedge clk); cfg_we = 0;
             if (cfg_rdata !== e[a]) fail($sformatf("settings register %0d reads %h, expected %h", a, cfg_rdata, e[a]));
         end
+        // distinct field values, so a swapped or shifted field shows up
+        @(negedge clk); cfg_we = 1; cfg_addr = 2'd3; cfg_wdata = cstime_word(1, 2, 3);
+        @(negedge clk); cfg_we = 0;
+        if (cfg_rdata !== 32'h0000_0321) fail($sformatf("CSTIME reads %h, expected 00000321", cfg_rdata));
         hw_reset();
-        for (int a = 0; a < 3; a++) begin
+        for (int a = 0; a < 4; a++) begin
             cfg_addr = 2'(a); #1;
             if (cfg_rdata !== c_set[a]) fail($sformatf("settings register %0d reset value %h, expected %h", a, cfg_rdata, c_set[a]));
         end
@@ -351,6 +400,7 @@ module xspi_tb;
         gen_negative();
         $display("[%0t] generic: directed and negative tests done, %0d error(s)", $time, errors + mon_errors);
         for (int i = 0; i < ntx; i++) gen_random_op();
+        reg_wr_lat0 = 0;
         $display("[%0t] generic: %0d random operations done", $time, ntx);
 
         settings_test();
@@ -363,7 +413,7 @@ module xspi_tb;
         nand_directed();
         nand_negative();
         $display("[%0t] NAND: directed and negative tests done, %0d error(s)", $time, errors);
-        for (int i = 0; i < ntx; i++) nand_random_op();
+        for (int i = 0; i < ntx; i++) begin rand_cstime(); nand_random_op(); end
         $display("[%0t] NAND: %0d random operations done", $time, ntx);
 `endif
 `ifdef XSPI_NOR
@@ -379,10 +429,12 @@ module xspi_tb;
         nor_directed();
         nor_negative();
         $display("[%0t] NOR: directed and negative tests done, %0d error(s)", $time, errors);
-        for (int i = 0; i < ntx; i++) nor_random_op();
+        for (int i = 0; i < ntx; i++) begin rand_cstime(); nor_random_op(); end
         $display("[%0t] NOR: %0d random operations done", $time, ntx);
 `endif
         model_bins();
+        $display("CS# timing with CSTIME = 0: min tCSS %0.1f ns, min tCSH %0.1f ns, min tCSHI %0.1f ns",
+                 min_css, min_csh, min_cshi);
 
         cov_report = 1;
         #1;

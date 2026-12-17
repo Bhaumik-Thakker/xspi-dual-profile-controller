@@ -42,11 +42,18 @@ MUTANTS = [
     ("poll: no timeout", C, "polls != s_poll_lim", "1'b1", 0),
     ("poll: mask ignored", C, "rd_data[15:0] & pmask", "rd_data[15:0]", 0),
     ("poll: timeout reported as read error", C, "(poll && busy) ? E_POLL", "(poll && busy) ? E_READ", 0),
-    ("WR_LAT0 setting ignored", C, "!(t_wr && s_wr_lat0)", "1'b1", 0),
-    ("2x latency (DS HIGH) ignored", C, "ds_i ? CW'({s_lat, 1'b0}) : CW'(s_lat)", "CW'(s_lat)", 0),
+    ("WR_LAT0 setting ignored", C, "(s_wr_lat0 || (t_sp && s_reg_wr_lat0))", "(t_sp && s_reg_wr_lat0)", 0),
+    ("2x latency (DS HIGH) ignored", C, "ds_s[1] ? CW'({s_lat, 1'b0}) : CW'(s_lat)", "CW'(s_lat)", 0),
     ("retry limit off by one", C, "tries < TW'(MAX_RETRY)", "tries <= TW'(MAX_RETRY)", 0),
     ("CRC-16: read CRC word not checked", C, "bad     <= bad | (rx_word != crc_q);", "bad     <= bad;", 0),
-    ("read timeout never flags", C, "                        bad   <= 1'b1;\n                        state <= STOP;", "                        state <= STOP;", 0),
+    ("read timeout never flags", C, "                        bad   <= 1'b1;\n                        state <= end_st;", "                        state <= end_st;", 0),
+    ("REG_WR_LAT0 setting ignored", C, "(t_sp && s_reg_wr_lat0)", "1'b0", 0),
+    ("REG_WR_LAT0 also drops memory-write latency", C, "(t_sp && s_reg_wr_lat0)", "s_reg_wr_lat0", 0),
+    ("CS timing: tCSS setting ignored", C, "state   <= (s_css != '0) ? PRE : CA;", "state   <= CA;", 0),
+    ("CS timing: tCSS one cycle short", C, "if (tcnt == 4'd1) state <= CA;", "if (tcnt <= 4'd2) state <= CA;", 0),
+    ("CS timing: tCSH setting ignored", C, "assign end_st = (s_csh != '0) ? POST : STOP;", "assign end_st = STOP;", 0),
+    ("CS timing: tCSHI setting ignored", C, "START: if (gap_ok) begin", "START: begin", 0),
+    ("CS timing: CSTIME fields read back swapped", C, "{20'd0, s_cshi, s_csh, s_css}", "{20'd0, s_csh, s_cshi, s_css}", 0),
 ]
 
 

@@ -35,9 +35,10 @@ of all three devices, a bus fault injector, functional and code coverage, and a 
 ## Settings registers (cfg_addr)
 | Addr | Name | Bits (reset) |
 |---|---|---|
-| 0 | MODE | [0] PROFILE2, [1] OCTAL (8D), [2] OP2_INV, [3] CA_ADDR (CA44:40 = address[31:27], else 11111b), [5:4] CRC (00 none, 01 CRC-16, 10 CRC32), [7:6] CRC-16 line (16/32/64/128 B), [8] RB_CMD, [9] WR_LAT0 (Profile 2.0 writes without latency). Reset 0 = 1S. |
+| 0 | MODE | [0] PROFILE2, [1] OCTAL (8D), [2] OP2_INV, [3] CA_ADDR (CA44:40 = address[31:27], else 11111b), [5:4] CRC (00 none, 01 CRC-16, 10 CRC32), [7:6] CRC-16 line (16/32/64/128 B), [8] RB_CMD, [9] WR_LAT0 (Profile 2.0 writes without latency), [10] REG_WR_LAT0 (Profile 2.0 register-space writes without latency, HyperRAM style). Reset 0 = 1S. |
 | 1 | TIMING | [4:0] LATENCY (6), [15:8] RD_TIMEOUT in clk (8), [31:16] POLL_LIMIT (1000) |
 | 2 | RBADDR | CRC32 readback register address (0) |
+| 3 | CSTIME | CS# timing in clk cycles (half a CK) added to the built-in minimum: [3:0] CSS (CS# LOW to first CK edge), [7:4] CSH (last CK edge or DS word to CS# HIGH), [11:8] CSHI (minimum CS# HIGH time between transactions). Reset 0. |
 
 Request port: `req_op`, `req_naddr` (0-4 bytes), `req_dummy` (0-31 cycles) are per request on the
 command path, because the NAND changes them per opcode. `err_code`: 1 read bad after retries,
@@ -73,7 +74,7 @@ make sim SEED=1 NTX=600        # generic, NAND and NOR phases
 make regress SEEDS=20 NTX=600  # parallel; a seed passes only with 0 coverage holes
 make sim CRC32_ALT=1           # same, with reflected CRC32 and final XOR FFFFFFFFh (build_alt/)
 make cov SEEDS=20 NTX=600      # line/branch/toggle coverage of the RTL, holes listed
-make mutants                   # 29 mutants, 2 seeds x 150 ops each
+make mutants                   # 36 mutants, 2 seeds x 150 ops each
 make synth                     # Yosys
 ```
 
@@ -84,17 +85,18 @@ switch the controller to 8D -> read the ID again in 8D. Unknown ID stays in 1S a
 error; a failed 8D re-read goes back to 1S and reports an error.
 
 ## Results (see `results/`)
-- 20/20 seeds pass at 600 random ops per phase, 155/155 functional bins hit in every seed.
+- 20/20 seeds pass at 600 random ops per phase, 157/157 functional bins hit in every seed.
 - 8/8 seeds pass with `CRC32_ALT=1` (reflected CRC32, final XOR FFFFFFFFh).
-- Code coverage (20 seeds): controller branch 38/38, line 49/50, toggle 1019/1072;
-  CRC-16 and CRC-32 100% line and toggle. Waivers below.
-- Mutants: 29/29 killed (`mutants.txt`).
-- Lint clean (-Wall). Yosys clean, about 32.4k generic cells (MAX_WORDS = 64).
+- Code coverage (20 seeds, measured before the CSTIME/REG_WR_LAT0 change; rerun with `make cov`):
+  controller branch 38/38, line 49/50, toggle 1019/1072; CRC-16 and CRC-32 100% line and toggle.
+  Waivers below.
+- Mutants: 36/36 killed (`mutants.txt`).
+- Lint clean (-Wall). Yosys clean, about 32.7k generic cells (MAX_WORDS = 64).
 
 ### Coverage waivers
 | Point | Why |
 |---|---|
-| controller `default: state <= IDLE` | 7 states in 3 bits; the 8th code is unreachable (safety default) |
+| controller `default: state <= IDLE` | 9 states in 4 bits; the other 7 codes are unreachable (safety default) |
 | crc32 `if (REFLECT)` branch | parameter; the other side runs in the `CRC32_ALT=1` build |
 | `req_poll_mask[15:1]`, `pmask[15:1]` | both chips' busy flag is bit 0; mask logic checked by a mutant |
 | `polls[15:7]` | tests use poll limits up to 1000 and time out after at most 40 repeats |
@@ -108,9 +110,17 @@ error; a failed 8D re-read goes back to 1S and reports an error.
 - SEMPER CRC32 reflection and final XOR: both options are built and run.
 - NAND tRD/tPROG/tBERS: scaled model times (3/12/30 us). How D8h/10h reach dies 2-3 in 8D: the
   model assumes the packed form, like 13h.
+- 8D opcode with an odd address byte count: the controller puts the top address byte in the second
+  opcode slot (the W35N "packed" form). Only the model agrees with this so far; it still has to be
+  checked against the W35N datasheet or real silicon.
+- CA bits 44:40: 11111b for a JEDEC device, address bits 31:27 for HyperBus. Both are settings, but
+  the HyperBus mapping still has to be confirmed against the SEMPER datasheet.
+- Inline CRC-16 framing (line lengths, padding, CA CRC position) follows our reading of JESD255;
+  it has not been checked against another implementation.
 
 ## Known limits
 - No TL-UL wrapper; no FPGA timing or DQS delay line; one device per CS#.
+- CS# timing (CSTIME) is in clk cycles, so the real tCSS/tCSH/tCSHI in ns depend on the clk frequency.
 - The NAND bus has no CRC; bus errors there are only caught by data ECC.
 
 ## License

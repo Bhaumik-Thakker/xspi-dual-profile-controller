@@ -42,6 +42,7 @@ module xspi_target #(
     output logic       ds_o,
     output logic       ds_oe,
     input  logic       lat_2x,     // device needs 2x latency for this transaction (shown on DS)
+    input  logic       reg_wr_lat0, // register-space writes have no latency (HyperRAM style)
     output logic       int_n       // CRC error interrupt, active LOW
 );
     localparam int ML  = 64;                       // longest CRC line (128 bytes) in words
@@ -279,6 +280,7 @@ module xspi_target #(
                         bad_cmd <= ca_full[44:40] != 5'b11111;
                         if (crc_on)                           st <= S_CACRC;   // check CA CRC first
                         else if (ca_full[44:40] != 5'b11111) st <= S_IGN;
+                        else if (!ca_full[47] && ca_full[46] && reg_wr_lat0) st <= S_WR;
                         else begin
                             lat_cnt <= lat_load;
                             st      <= S_LAT;
@@ -289,7 +291,7 @@ module xspi_target #(
                     ca_ok   <= crc_ok;
                     crc_q   <= 16'hFFFF;
                     lat_cnt <= lat_load;
-                    st      <= (bad_cmd && crc_ok) ? S_IGN : S_LAT;
+                    st      <= (bad_cmd && crc_ok) ? S_IGN : (!rd && sp && reg_wr_lat0) ? S_WR : S_LAT;
                 end
                 S_LAT: begin
                     lat_cnt <= lat_cnt - 1'b1;

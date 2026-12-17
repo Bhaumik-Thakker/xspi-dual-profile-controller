@@ -55,8 +55,11 @@ package xspi_tb_pkg;
     localparam logic [1:0] CRC_NONE = 2'b00, CRC16 = 2'b01, CRC32 = 2'b10;
     function automatic logic [31:0] mode_word(input bit p2, input bit oct, input bit op2_inv, input bit ca_addr,
                                               input logic [1:0] crc, input logic [1:0] line, input bit rb_cmd,
-                                              input bit wr_lat0);
-        return {22'd0, wr_lat0, rb_cmd, line, crc, ca_addr, op2_inv, oct, p2};
+                                              input bit wr_lat0, input bit reg_wr_lat0 = 1'b0);
+        return {21'd0, reg_wr_lat0, wr_lat0, rb_cmd, line, crc, ca_addr, op2_inv, oct, p2};
+    endfunction
+    function automatic logic [31:0] cstime_word(input int css, input int csh, input int cshi);
+        return {20'd0, 4'(cshi), 4'(csh), 4'(css)};
     endfunction
     function automatic logic [31:0] timing_word(input int lat, input int rd_to, input int poll_lim);
         return {16'(poll_lim), 8'(rd_to), 3'd0, 5'(lat)};
@@ -124,6 +127,7 @@ package xspi_tb_pkg;
         // controller paths and settings
         SET_READBACK, PATH_1S_P1, PATH_8D_P1, PATH_1S_P2, PATH_8D_P2,
         OP2_REPEAT, OP2_INVERT, OP2_PACKED, CA_JEDEC, CA_HYPERBUS, CA_HIGH_BITS, WR_LAT0,
+        REG_WR_LAT0, CS_TIMING,
         // boot and detection
         BOOT_NAND, BOOT_NOR, BOOT_NO_SFDP, BOOT_SFDP, NEG_UNKNOWN_ID, NEG_WRONG_ID,
         NEG_8D_FAIL_NAND, NEG_8D_FAIL_NOR,
@@ -192,6 +196,8 @@ package xspi_tb_pkg;
             OP2_PACKED: return "8D packed row (odd address bytes)";
             CA_JEDEC: return "CA 44:40 = 11111b";  CA_HYPERBUS: return "CA 44:40 = address";
             CA_HIGH_BITS: return "CA 44:40 address bits non-zero";  WR_LAT0: return "Profile 2.0 write, no latency";
+            REG_WR_LAT0: return "Profile 2.0 register write, no latency";
+            CS_TIMING: return "CS# setup/hold/high time programmed";
             BOOT_NAND: return "boot: W35N found, 8D";  BOOT_NOR: return "boot: SEMPER found, 8D + CRC32";
             BOOT_NO_SFDP: return "boot: no SFDP, ID table used";  BOOT_SFDP: return "boot: SFDP signature and density";
             NEG_UNKNOWN_ID: return "neg: no/unknown ID stays in 1S";  NEG_WRONG_ID: return "neg: wrong ID stays in 1S";
