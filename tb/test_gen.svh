@@ -53,7 +53,7 @@
                        input logic [MAX_WORDS*16-1:0] wd = '0, input logic [MAX_WORDS*2-1:0] wm = '0);
         if (verbose) $display("[%0t] run sdr=%0d wr=%0d reg=%0d wrap=%0d op=%h addr=%h len=%0d crc=%0d line=%0d lat2x=%0d inj=%0d@%0d",
                               $time, sdr, write, regsp, wrap, op, addr, len, m_cfg[0], m_cfg[2:1], lat_2x, inj_left, inj_edge);
-        set_ctrl(0, mode_word(1'b1, !sdr, 1'b0, 1'b0, m_cfg[0] ? CRC16 : CRC_NONE, m_cfg[2:1], 1'b0, 1'b0));
+        set_ctrl(0, mode_word(1'b1, !sdr, 1'b0, 1'b0, m_cfg[0] ? CRC16 : CRC_NONE, m_cfg[2:1], 1'b0, 1'b0, reg_wr_lat0));
         xfer(write, regsp, wrap, op, has_addr ? 3 : 0, dummy, addr, len, wd, wm, 0, '0, $urandom_range(0, 3) == 0);
         inj_left = 0;
     endtask
@@ -65,8 +65,8 @@
     endtask
 
     // Byte window base for 8D injection: first data byte = 2 * (CA cycles + latency cycles).
-    function automatic int data_edge0();
-        return 2 * ((m_cfg[0] ? 4 : 3) + (lat_2x ? 2*LAT : LAT));
+    function automatic int data_edge0(input bit write = 0, input bit regsp = 0);
+        return 2 * ((m_cfg[0] ? 4 : 3) + ((write && regsp && reg_wr_lat0) ? 0 : lat_2x ? 2*LAT : LAT));
     endfunction
 
     typedef enum int {INJ_NONE, INJ_CA, INJ_DATA, INJ_ABORT} inj_e;   // INJ_ABORT: target CS# cut short
@@ -82,7 +82,7 @@
     task automatic wr8d(input bit regsp, input bit wrap, input int addr, input int len,
                         input logic [MAX_WORDS*16-1:0] wd, input logic [MAX_WORDS*2-1:0] wm = '0,
                         input inj_e inj = INJ_NONE, input int line = 0, input int ca_byte = -1);
-        int lw = 8 << m_cfg[2:1], base = data_edge0(), cut = 0;
+        int lw = 8 << m_cfg[2:1], base = data_edge0(1, regsp), cut = 0;
         bit crc = m_cfg[0];
         if (inj == INJ_ABORT) begin
             cut = base + $urandom_range(1, 2 * n_xfer(len));
@@ -387,6 +387,8 @@
     // ------------------------------------------------------------------ constrained-random operations
     task automatic gen_random_op();
         lat_2x = $urandom_range(0, 1);
+        reg_wr_lat0 = $urandom_range(0, 3) == 0;
+        rand_cstime();
         if (m_cfg[4]) begin : op_8d
             bit crc = m_cfg[0];
             int r = $urandom_range(0, 99), len = rand_len(), lw = 8 << m_cfg[2:1];

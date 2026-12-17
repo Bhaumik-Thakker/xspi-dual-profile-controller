@@ -25,11 +25,18 @@
 //            [7:6] LINE    CRC-16 line: 16/32/64/128 bytes
 //            [8] RB_CMD    CRC32: the readback transaction's own CA counts in the compared value
 //            [9] WR_LAT0   Profile 2.0 writes have no initial latency (HyperBus flash)
+//            [10] REG_WR_LAT0 Profile 2.0 register-space writes have no initial latency
+//                          (HyperRAM: memory writes keep latency, register writes do not)
 //   1 TIMING [4:0] LATENCY Profile 2.0 1x initial latency in CK cycles (1..31; 2x = double)
 //            [15:8] RD_TIMEOUT clk cycles to wait for missing 8D read words (DS edges)
 //            [31:16] POLL_LIMIT  extra status reads a poll request may make before timing out
 //   2 RBADDR register-space word address of the device CRC32 (read as 2 words, high word first)
-//   Reset: MODE 0 (Profile 1.0, 1S, no CRC), LATENCY 6, RD_TIMEOUT 8, POLL_LIMIT 1000, RBADDR 0.
+//   3 CSTIME CS# timing, all in clk cycles (half a CK period) added to the built-in minimum:
+//            [3:0] CSS   CS# LOW before the first CK edge (tCSS)
+//            [7:4] CSH   CS# held LOW after the last CK edge or DS word (tCSH)
+//            [11:8] CSHI CS# HIGH time between transactions is at least CSHI clk cycles (tCSHI)
+//   Reset: MODE 0 (Profile 1.0, 1S, no CRC), LATENCY 6, RD_TIMEOUT 8, POLL_LIMIT 1000, RBADDR 0,
+//          CSTIME 0.
 //
 // Requests: Profile 2.0 uses req_reg/req_wrap/req_addr (word address)/req_len (words)/req_wmask.
 // The command paths use req_op/req_naddr (0-4 bytes)/req_dummy/req_addr (byte address, low
@@ -41,7 +48,8 @@
 //
 // Clocking: clk = 2x CK; CK and all pins change on clk edges in the middle
 // of each CK phase; 8D read words are captured on DS into a 2-entry ping-pong buffer and handed
-// to clk through a toggle + 2-flop synchronizer.
+// to clk through a toggle + 2-flop synchronizer. The DS level that asks for 2x latency during the
+// CA phase is also sampled through a 2-flop synchronizer (the device drives it from CS# LOW).
 module xspi_controller #(
     parameter int          MAX_WORDS     = 64,     // largest 8D burst in words (bytes: 2*MAX_WORDS); multiple of 64
     parameter int          MAX_RETRY     = 3,      // read retries after a CRC mismatch or missing DS words
@@ -97,11 +105,12 @@ module xspi_controller #(
     localparam logic [1:0] CRC_16 = 2'b01, CRC_32 = 2'b10;
     localparam logic [1:0] E_NONE = 2'd0, E_READ = 2'd1, E_WRITE = 2'd2, E_POLL = 2'd3;
 
-    typedef enum logic [2:0] {IDLE, START, CA, LAT, XFER, RDWAIT, STOP} state_t;
+    typedef enum logic [3:0] {IDLE, START, PRE, CA, LAT, XFER, RDWAIT, POST, STOP} state_t;
     state_t state;
 
     // ------------------------------------------------------------------ settings registers
-    logic        s_p2, s_oct, s_op2_inv, s_ca_addr, s_rb_cmd, s_wr_lat0;
+    logic        s_p2, s_oct, s_op2_inv, s_ca_addr, s_rb_cmd, s_wr_lat0, s_reg_wr_lat0;
+    logic [3:0]  s_css, s_csh, s_cshi;
     logic [1:0]  s_crc, s_line;
     logic [4:0]  s_lat;
     logic [7:0]  s_rd_to;
@@ -110,23 +119,24 @@ module xspi_controller #(
 
     always_ff @(posedge clk or negedge rst_n)
         if (!rst_n) begin
-            {s_wr_lat0, s_rb_cmd, s_line, s_crc, s_ca_addr, s_op2_inv, s_oct, s_p2} <= '0;
+            {s_reg_wr_lat0, s_wr_lat0, s_rb_cmd, s_line, s_crc, s_ca_addr, s_op2_inv, s_oct, s_p2} <= '0;
+            {s_cshi, s_csh, s_css} <= '0;
             s_lat <= 5'd6; s_rd_to <= 8'd8; s_poll_lim <= 16'd1000; s_rbaddr <= '0;
         end else if (cfg_we && state == IDLE) begin
             case (cfg_addr)
-                2'd0: {s_wr_lat0, s_rb_cmd, s_line, s_crc, s_ca_addr, s_op2_inv, s_oct, s_p2} <= cfg_wdata[9:0];
+                2'd0: {s_reg_wr_lat0, s_wr_lat0, s_rb_cmd, s_line, s_crc, s_ca_addr, s_op2_inv, s_oct, s_p2} <= cfg_wdata[10:0];
                 2'd1: {s_poll_lim, s_rd_to, s_lat} <= {cfg_wdata[31:8], cfg_wdata[4:0]};
                 2'd2: s_rbaddr <= cfg_wdata;
-                default: ;
+                2'd3: {s_cshi, s_csh, s_css} <= cfg_wdata[11:0];
             endcase
         end
 
     always_comb
         case (cfg_addr)
-            2'd0:    cfg_rdata = {22'd0, s_wr_lat0, s_rb_cmd, s_line, s_crc, s_ca_addr, s_op2_inv, s_oct, s_p2};
+            2'd0:    cfg_rdata = {21'd0, s_reg_wr_lat0, s_wr_lat0, s_rb_cmd, s_line, s_crc, s_ca_addr, s_op2_inv, s_oct, s_p2};
             2'd1:    cfg_rdata = {s_poll_lim, s_rd_to, 3'd0, s_lat};
             2'd2:    cfg_rdata = s_rbaddr;
-            default: cfg_rdata = '0;
+            default: cfg_rdata = {20'd0, s_cshi, s_csh, s_css};
         endcase
 
     // Bus path for the current request (settings cannot change while busy)
@@ -160,6 +170,9 @@ module xspi_controller #(
     logic [TW-1:0] tries;
     logic [15:0]   polls;
     logic          ck_run;
+    logic [3:0]    tcnt;          // PRE/POST: clk cycles left (tCSS/tCSH)
+    logic [3:0]    hi_cnt;        // clk cycles CS# has been HIGH (saturates)
+    logic [1:0]    ds_s;          // DS level synchronizer (2x latency request)
 
     // DS-domain read capture
     logic [7:0]  cap_hi;
@@ -219,6 +232,10 @@ module xspi_controller #(
     xspi_crc32 #(.REFLECT(CRC32_REFLECT)) u_crc32 (.crc_i(c32_q), .data_i(crc_d), .crc_o(c32_nx));
 
     wire fail = bad || (rb && rb_q != c32_out);   // rb is only set while CRC32 is selected
+    wire lat0 = t_wr && (s_wr_lat0 || (t_sp && s_reg_wr_lat0));   // Profile 2.0 write without latency
+    wire gap_ok = hi_cnt >= s_cshi;
+    state_t end_st;
+    assign end_st = (s_csh != '0) ? POST : STOP;   // CS# hold before deselect
     wire busy = |(rd_data[15:0] & pmask);
 
     assign req_ready = (state == IDLE);
@@ -250,15 +267,18 @@ module xspi_controller #(
             ca_q <= '0; cnt <= '0; rx_left <= '0; crc_q <= 16'hFFFF; c32_q <= '1; rb_q <= '0;
             seg_pos <= '0; didx <= '0; bad <= 1'b0; rb <= 1'b0; tries <= '0; polls <= '0;
             tog_s <= '0; tog_seen <= 1'b0;
+            tcnt <= '0; hi_cnt <= '1; ds_s <= '0;
             cs_n <= 1'b1; ck_run <= 1'b0; io_o <= '0; io_oe <= '0; ds_o <= 1'b0; ds_oe <= 1'b0;
             done <= 1'b0; err <= 1'b0; err_code <= E_NONE; rd_data <= '0;
         end else begin
             done     <= 1'b0;
             tog_s    <= {tog_s[0], cap_tog};
             tog_seen <= tog_s[1];
+            ds_s     <= {ds_s[0], ds_i};
+            hi_cnt   <= !cs_n ? '0 : (hi_cnt == '1) ? hi_cnt : hi_cnt + 1'b1;
 
             // Pins are a registered decode of the current state, so each takes effect one clk later.
-            cs_n   <= !(state == CA || state == LAT || state == XFER || state == RDWAIT);
+            cs_n   <= !(state == PRE || state == CA || state == LAT || state == XFER || state == RDWAIT || state == POST);
             ck_run <=   state == CA || state == LAT || state == XFER;
             io_oe  <= (sdr ? 8'h01 : 8'hFF) & {8{state == CA || (state == XFER && t_wr)}};
             ds_oe  <=   state == XFER && t_wr && p2;
@@ -285,7 +305,7 @@ module xspi_controller #(
                     state <= START;
                 end
 
-                START: begin  // first attempt, retries, poll repeats and the CRC32 readback
+                START: if (gap_ok) begin  // first attempt, retries, poll repeats, CRC32 readback
                     if (p2) begin
                         ca_q <= {~t_wr, t_sp, ~t_wrap, ca_hi, t_addr[26:3], 13'd0, t_addr[2:0]};
                         cnt  <= CW'(crc16 ? 4 : 3);
@@ -303,7 +323,13 @@ module xspi_controller #(
                     crc_q   <= 16'hFFFF;
                     seg_pos <= '0;
                     didx    <= '0;
-                    state   <= CA;
+                    tcnt    <= s_css;
+                    state   <= (s_css != '0) ? PRE : CA;
+                end
+
+                PRE: begin   // CS# LOW, CK not yet running (tCSS)
+                    tcnt <= tcnt - 1'b1;
+                    if (tcnt == 4'd1) state <= CA;
                 end
 
                 CA: if (step) begin
@@ -311,8 +337,8 @@ module xspi_controller #(
                     crc_q <= (cnt == CW'(1)) ? 16'hFFFF : crc_nx;  // reset after the CA checksum
                     if (cnt != CW'(1))
                         cnt <= cnt - 1'b1;
-                    else if (p2 && !(t_wr && s_wr_lat0)) begin
-                        cnt   <= ds_i ? CW'({s_lat, 1'b0}) : CW'(s_lat);  // DS HIGH = 2x latency
+                    else if (p2 && !lat0) begin
+                        cnt   <= ds_s[1] ? CW'({s_lat, 1'b0}) : CW'(s_lat);  // DS HIGH = 2x latency
                         state <= LAT;
                     end else if (!p2 && dummy != '0) begin
                         cnt   <= CW'(dummy);
@@ -321,15 +347,18 @@ module xspi_controller #(
                         cnt     <= n_xfer;
                         rx_left <= n_xfer;
                         state   <= XFER;
-                    end else
-                        state <= STOP;
+                    end else begin
+                        tcnt  <= s_csh;
+                        state <= end_st;
+                    end
                 end
 
                 LAT: if (step) begin
                     if (cnt == CW'(1)) begin
                         cnt     <= n_xfer;
                         rx_left <= n_xfer;
-                        state   <= (t_len == '0) ? STOP : XFER;
+                        tcnt    <= s_csh;
+                        state   <= (t_len == '0) ? end_st : XFER;
                     end else
                         cnt <= cnt - 1'b1;
                 end
@@ -350,19 +379,26 @@ module xspi_controller #(
                     end
                     if (cnt == CW'(1)) begin
                         cnt   <= CW'(s_rd_to);
-                        state <= (t_wr || sdr) ? STOP : RDWAIT;
+                        tcnt  <= s_csh;
+                        state <= (t_wr || sdr) ? end_st : RDWAIT;
                     end else
                         cnt <= cnt - 1'b1;
                 end
 
                 RDWAIT: begin  // CK is stopped; wait for the last DS words, or give up
+                    tcnt <= s_csh;
                     if (rx_left == '0)
-                        state <= STOP;
+                        state <= end_st;
                     else if (cnt == '0) begin
                         bad   <= 1'b1;
-                        state <= STOP;
+                        state <= end_st;
                     end else
                         cnt <= cnt - 1'b1;
+                end
+
+                POST: begin  // CK stopped, CS# still LOW (tCSH)
+                    tcnt <= tcnt - 1'b1;
+                    if (tcnt == 4'd1) state <= STOP;
                 end
 
                 STOP: begin
