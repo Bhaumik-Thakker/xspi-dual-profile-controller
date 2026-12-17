@@ -1,0 +1,169 @@
+seed 1, 600 random operations per device
+[161950000] generic: directed and negative tests done, 0 error(s)
+[1345160000] generic: 600 random operations done
+[1861590000] NAND MODEL flagged (expected by the test): 8D command 06: second byte 06
+[1875260000] NAND: directed and negative tests done, 0 error(s)
+[9294140000] NAND: 600 random operations done
+[9513040000] NOR: directed and negative tests done, 0 error(s)
+[12539270000] NOR: 600 random operations done
+
+---------------- functional coverage ----------------
+  8D read,  CRC off, 1x                            81               
+  8D read,  CRC off, 2x                            51               
+  8D read,  CRC on,  1x                            119              
+  8D read,  CRC on,  2x                            83               
+  8D write, CRC off, 1x                            73               
+  8D write, CRC off, 2x                            78               
+  8D write, CRC on,  1x                            128              
+  8D write, CRC on,  2x                            83               
+  register space read                              71               
+  register space write                             191              
+  memory space read                                263              
+  memory space write                               171              
+  linear burst                                     604              
+  wrapped burst                                    92               
+  CRC line 16 B                                    130              
+  CRC line 32 B                                    67               
+  CRC line 64 B                                    109              
+  CRC line 128 B                                   107              
+  write byte mask on DS                            198              
+  CRC mismatch on the bus                          12               
+  1S 06h WREN                                      54               
+  1S 03h Read                                      28               
+  1S 5Ah Read SFDP                                 33               
+  1S 81h Write Volatile Register                   60               
+  SFDP header read                                 6                
+  SFDP BFPT read                                   8                
+  SFDP Profile 2.0 table read                      7                
+  SFDP unused area read                            19               
+  length 1 word                                    233              
+  length 2-7 words                                 82               
+  length 8 words                                   77               
+  length 9-63 words                                63               
+  length 64 words                                  157              
+  wrap start offset 0                              11               
+  wrap start offset 1                              7                
+  wrap start offset 2                              11               
+  wrap start offset 3                              10               
+  wrap start offset 4                              9                
+  wrap start offset 5                              12               
+  wrap start offset 6                              11               
+  wrap start offset 7                              15               
+  write, no byte masked                            307              
+  write, some bytes masked                         15               
+  write, a whole word masked                       40               
+  CRC burst padded to the line                     235              
+  inject: read data error                          20               
+  inject: CA CRC error on write                    16               
+  inject: CA CRC error on read                     12               
+  inject: write data error                         14               
+  read retry recovered                             85               
+  read retries exhausted                           10               
+  switch 1S -> 8D                                  34               
+  switch 8D -> 1S (Enter Default Protocol Mode)    24               
+  broken Enter Default Protocol Mode sequence      11               
+  81h ignored without WREN                         19               
+  INT# asserted                                    171              
+  INT# masked by CRC_IMASK                         207              
+  STATUS write-1-to-clear                          11               
+  neg: unsupported 1S opcode ignored               23               
+  neg: SFDP read above the table                   10               
+  neg: bad 8D command ignored                      7                
+  neg: CS# cut short during a write                22               
+  neg: CS# cut short during a read                 22               
+  neg: reset mid-run                               10               
+  neg: reserved register bits read 0               1                
+  neg: WEL kept across other commands              1                
+  x: CRC 16 B line, partial padding                64               
+  x: CRC 32 B line, partial padding                41               
+  x: CRC 64 B line, partial padding                63               
+  x: CRC 128 B line, partial padding               67               
+  x: CRC on, wrapped, byte-masked write            4                
+  x: data error in 2nd+ line, 16 B                 5                
+  x: data error in 2nd+ line, 32 B                 1                
+  x: data error in 2nd+ line, 64 B                 4                
+  x: 2x latency read retried                       24               
+  x: retries exhausted twice in a seed             1                
+  x: back-to-back requests, no idle gap            1321             
+  settings registers read back                     1                
+  path: 1S, Profile 1.0                            967              
+  path: 8D, Profile 1.0                            1252             
+  path: 1S, Profile 2.0                            197              
+  path: 8D, Profile 2.0                            2984             
+  8D opcode sent twice                             884              
+  8D opcode + inverted opcode                      80               
+  8D packed row (odd address bytes)                288              
+  CA 44:40 = 11111b                                612              
+  CA 44:40 = address                               2372             
+  CA 44:40 address bits non-zero                   43               
+  Profile 2.0 write, no latency                    1739             
+  boot: W35N found, 8D                             12               
+  boot: SEMPER found, 8D + CRC32                   9                
+  boot: no SFDP, ID table used                     13               
+  boot: SFDP signature and density                 10               
+  neg: no/unknown ID stays in 1S                   1                
+  neg: wrong ID stays in 1S                        1                
+  neg: NAND 8D switch failed, back to 1S           1                
+  neg: NOR 8D switch failed, back to 1S            1                
+  NAND FFh reset                                   17               
+  NAND 9Fh ID, 1S                                  20               
+  NAND 9Fh ID, 8D                                  27               
+  NAND 06h/04h                                     267              
+  NAND 0Fh get feature, 1S                         3464             
+  NAND 0Fh get feature, 8D                         5919             
+  NAND 1Fh set feature, 1S                         19               
+  NAND 1Fh set feature, 8D                         5                
+  NAND 81h VCR, 1S                                 34               
+  NAND 81h VCR, 8D                                 40               
+  NAND 13h page read, 1S                           122              
+  NAND 13h page read, 8D                           180              
+  NAND 03h/0Bh cache read, 1S                      85               
+  NAND 9Dh cache read, 8D                          271              
+  NAND 02h program load, 1S                        67               
+  NAND C2h program load, 8D                        80               
+  NAND 84h/C4h random load                         50               
+  NAND 10h program execute, 1S                     67               
+  NAND 10h program execute, 8D                     80               
+  NAND D8h erase, 1S                               18               
+  NAND D8h erase, 8D                               28               
+  NAND die 2/3 reached in 8D                       137              
+  NAND all 6 VCR dummy settings                    31               
+  NAND VCR back to 1S                              15               
+  NAND odd-length 8D read                          55               
+  NAND P-FAIL                                      16               
+  NAND E-FAIL                                      10               
+  NAND command ignored while busy                  12               
+  NAND program without WEL ignored                 19               
+  NOR SPI 9Fh                                      11               
+  NOR SPI 5Ah                                      20               
+  NOR SPI 71h WRARG                                10               
+  NOR linear memory read                           273              
+  NOR wrapped memory read                          59               
+  NOR register read                                19               
+  NOR register write                               36               
+  NOR write enable                                 190              
+  NOR word program                                 60               
+  NOR buffer program                               86               
+  NOR program buffer limit                         2                
+  NOR sector erase to FFFFh                        22               
+  NOR program only clears bits                     2417             
+  NOR PRGERR                                       16               
+  NOR ERSERR                                       4                
+  NOR clear status                                 11               
+  NOR CFR1V latency changed                        27               
+  NOR write ignored while busy                     1                
+  CRC32 readback matched                           2252             
+  CRC32 read mismatch, retry recovered             31               
+  CRC32 read retries exhausted                     8                
+  CRC32 write mismatch reported                    22               
+  CRC32 readback word corrupted                    18               
+  CRC32 readback CA counted                        690              
+  poll: NAND busy, re-read                         499              
+  poll: NOR busy, re-read                          188              
+  poll: NAND busy never clears                     6                
+  poll: NOR busy never clears                      8                
+  neg: 8D opcode byte mismatch ignored             1                
+  155 of 155 bins hit (100%)
+------------------------------------------------------
+ALL TESTS PASSED (894 pin transactions checked, 0 coverage hole(s))
+- tb/xspi_tb.sv:391: Verilog $finish
