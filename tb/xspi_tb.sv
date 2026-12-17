@@ -299,6 +299,10 @@ module xspi_tb;
             @(negedge clk); cfg_we = 0;
             if (cfg_rdata !== e[a]) fail($sformatf("settings register %0d reads %h, expected %h", a, cfg_rdata, e[a]));
         end
+        // distinct field values, so a swapped or shifted field shows up
+        @(negedge clk); cfg_we = 1; cfg_addr = 2'd3; cfg_wdata = cstime_word(1, 2, 3);
+        @(negedge clk); cfg_we = 0;
+        if (cfg_rdata !== 32'h0000_0321) fail($sformatf("CSTIME reads %h, expected 00000321", cfg_rdata));
         hw_reset();
         for (int a = 0; a < 4; a++) begin
             cfg_addr = 2'(a); #1;

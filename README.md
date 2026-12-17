@@ -85,12 +85,13 @@ switch the controller to 8D -> read the ID again in 8D. Unknown ID stays in 1S a
 error; a failed 8D re-read goes back to 1S and reports an error.
 
 ## Results (see `results/`)
-- 20/20 seeds pass at 600 random ops per phase, 155/155 functional bins hit in every seed.
+- 20/20 seeds pass at 600 random ops per phase, 157/157 functional bins hit in every seed.
 - 8/8 seeds pass with `CRC32_ALT=1` (reflected CRC32, final XOR FFFFFFFFh).
-- Code coverage (20 seeds): controller branch 38/38, line 49/50, toggle 1019/1072;
-  CRC-16 and CRC-32 100% line and toggle. Waivers below.
-- Mutants: 29/29 killed (`mutants.txt`).
-- Lint clean (-Wall). Yosys clean, about 32.4k generic cells (MAX_WORDS = 64).
+- Code coverage (20 seeds, measured before the CSTIME/REG_WR_LAT0 change; rerun with `make cov`):
+  controller branch 38/38, line 49/50, toggle 1019/1072; CRC-16 and CRC-32 100% line and toggle.
+  Waivers below.
+- Mutants: 36/36 killed (`mutants.txt`).
+- Lint clean (-Wall). Yosys clean, about 32.7k generic cells (MAX_WORDS = 64).
 
 ### Coverage waivers
 | Point | Why |
